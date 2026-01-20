@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <base target="_top">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Generador de Libros Pro</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/sweetalert2@11/dist/sweetalert2.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Lora:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        :root { --font-main: 'Inter', sans-serif; --font-editor: 'Lora', serif; --accent-color: #1a237e; --success-color: #2e7d32; }
+        body { font-family: var(--font-main); background: #f4f7f6; margin: 0; padding: 20px; }
+        .app-layout { display: grid; grid-template-columns: 350px 1fr; gap: 20px; height: 92vh; }
+        .panel { background: white; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); overflow: hidden; display: flex; flex-direction: column; }
+        .form-container { padding: 20px; flex-grow: 1; overflow-y: auto; }
+        .header { text-align: center; margin-bottom: 20px; border-bottom: 1px solid #eee; padding-bottom: 10px; }
+        label { display: block; font-weight: 600; margin-bottom: 5px; font-size: 0.85rem; }
+        input, textarea, select { width: 100%; padding: 12px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; margin-bottom: 15px; font-family: inherit; }
+        .button { width: 100%; padding: 12px; border: none; border-radius: 4px; color: white; font-weight: bold; cursor: pointer; transition: 0.3s; background: var(--accent-color); font-family: inherit; }
+        .button:disabled { background: #999; cursor: not-allowed; }
+        .button.success { background: var(--success-color); margin-top: 10px; }
+        .tabs { display: flex; background: #f8f9fa; }
+        .tab { flex: 1; padding: 14px; text-align: center; cursor: pointer; color: #666; }
+        .tab.active { background: white; color: var(--accent-color); font-weight: bold; border-bottom: 3px solid var(--accent-color); }
+        .tab-content { display: flex; flex-direction: column; flex-grow: 1; overflow: hidden; }
+        .editor-header { padding: 15px; background: #fff; border-bottom: 1px solid #eee; display: flex; flex-direction: column; gap: 10px; }
+        .controls-row { display: flex; gap: 10px; align-items: center; }
+        .editor-scroll { flex-grow: 1; overflow-y: auto; background: #fff; }
+        .editor-container { font-family: var(--font-editor); line-height: 1.8; padding: 60px; text-align: justify; max-width: 800px; margin: 0 auto; }
+        .hidden { display: none !important; }
+        #status-bar { padding: 8px 20px; font-size: 0.75rem; color: #666; border-top: 1px solid #eee; }
+        
+        /* Estilos de impresión simulada */
+        .editor-container h2 { color: var(--accent-color); border-bottom: 1px solid #eee; padding-bottom: 8px; }
+        .editor-container h3 { color: #333; margin-top: 25px; }
+    </style>
+</head>
+<body>
+    <div class="app-layout">
+        <div class="panel">
+            <div class="form-container">
+                <div class="header"><h3>Configuración</h3></div>
+                <form id="book-form">
+                    <label>Título del Libro</label>
+                    <input type="text" id="titulo" placeholder="Ej. El Arte de la Guerra Moderna" required>
+                    <label>Descripción y Estilo</label>
+                    <textarea id="descripcion" rows="8" placeholder="Define el tono, nivel de lenguaje o perspectiva del autor..."></textarea>
+                    <button type="button" id="btn-indice" class="button" onclick="generarIndice()">Generar Índice Maestro</button>
+                </form>
+            </div>
+            <div id="status-bar">Listo</div>
+        </div>
+        
+        <div class="panel">
+            <div class="tabs">
+                <div id="tab-btn-indice" class="tab active" onclick="showTab('indice')">Índice</div>
+                <div id="tab-btn-escritura" class="tab" onclick="showTab('escritura')">Escritura</div>
+            </div>
+
+            <div id="tab-indice" class="tab-content">
+                <div class="editor-scroll"><div id="editor-indice" class="editor-container" contenteditable="true"></div></div>
+            </div>
+
+            <div id="tab-escritura" class="tab-content hidden">
+                <div class="editor-header">
+                    <div class="controls-row">
+                        <select id="select-capitulo" style="margin-bottom: 0; flex-grow: 1;"></select>
+                        <button id="btn-escribir" class="button" style="width: auto;" onclick="escribirCapitulo()">Redactar Capítulo</button>
+                    </div>
+                    <button id="btn-exportar" class="button success hidden" onclick="finalizarYExportar()">Finalizar y Exportar Libro a Google Doc</button>
+                </div>
+                <div class="editor-scroll"><div id="editor-capitulo" class="editor-container" contenteditable="true"></div></div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <script>
+        // --- CAMBIAR POR TU URL DE IMPLEMENTACIÓN ---
+        const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzav-1iQ6zmJc8pFK9AdmlrrcB_wngrdsLnnq5BFSQv1FvJMKShtklJl0yjO9razH26yg/exec";
+        
+        let libroData = [];
+        let tituloLibroGlobal = "";
+
+        // --- PUENTE DE CONEXIÓN ---
+        window.google = {
+            script: {
+                run: {
+                    withSuccessHandler: function(sh) { this.sh = sh; return this; },
+                    withFailureHandler: function(fh) { this.fh = fh; return this; },
+                    generarIndiceLibroAI: function(t, d) { this._call('generarIndiceLibroAI', [t, d]); },
+                    generarContenidoCapituloAI: function(t, cn, nc, de) { this._call('generarContenidoCapituloAI', [t, cn, nc, de]); },
+                    exportarLibroADoc: function(t, c) { this._call('exportarLibroADoc', [t, c]); },
+                    _call: function(name, args) {
+                        const onOk = this.sh;
+                        const onErr = this.fh;
+                        fetch(APPS_SCRIPT_URL, { method: 'POST', body: JSON.stringify({ functionName: name, parameters: args }) })
+                        .then(r => r.json())
+                        .then(res => { if(res.status === 'success') onOk(res.data); else onErr(res.message); })
+                        .catch(e => onErr(e));
+                    }
+                }
+            }
+        };
+
+        function generarIndice() {
+            tituloLibroGlobal = document.getElementById('titulo').value;
+            if(!tituloLibroGlobal) return Swal.fire("Aviso", "Título requerido", "warning");
+            
+            setLoading(true, "Generando índice...");
+            google.script.run
+                .withSuccessHandler(html => {
+                    document.getElementById('editor-indice').innerHTML = html;
+                    parsearIndice(html);
+                    setLoading(false, "Índice listo");
+                    showTab('indice');
+                })
+                .withFailureHandler(err => { setLoading(false, "Error"); Swal.fire("Error", err, "error"); })
+                .generarIndiceLibroAI(tituloLibroGlobal, document.getElementById('descripcion').value);
+        }
+
+        function parsearIndice(html) {
+            const temp = document.createElement('div');
+            temp.innerHTML = html;
+            const elements = temp.querySelectorAll('h3, p, h2');
+            const select = document.getElementById('select-capitulo');
+            select.innerHTML = '<option value="" disabled selected>Selecciona un capítulo...</option>';
+            libroData = [];
+            let count = 0;
+            elements.forEach(el => {
+                const txt = el.innerText.trim();
+                if (txt.toLowerCase().includes('capítulo')) {
+                    libroData.push({ titulo: txt, contenidoGenerado: "" });
+                    select.add(new Option(txt, count++));
+                }
+            });
+            if(count > 0) document.getElementById('btn-exportar').classList.remove('hidden');
+        }
+
+        function escribirCapitulo() {
+            const i = document.getElementById('select-capitulo').value;
+            if (i === "") return Swal.fire("Aviso", "Selecciona un capítulo", "info");
+            
+            const capNombre = libroData[i].titulo;
+            setLoading(true, `Escribiendo ${capNombre}...`);
+            
+            google.script.run
+                .withSuccessHandler(html => {
+                    document.getElementById('editor-capitulo').innerHTML = html;
+                    libroData[i].contenidoGenerado = html;
+                    setLoading(false, "Capítulo redactado y guardado");
+                })
+                .withFailureHandler(err => { setLoading(false, "Error"); Swal.fire("Error", err, "error"); })
+                .generarContenidoCapituloAI(tituloLibroGlobal, capNombre, parseInt(i) + 1, document.getElementById('descripcion').value);
+        }
+
+        function finalizarYExportar() {
+            // 1. Capturamos el Índice actual del editor
+            const htmlIndice = document.getElementById('editor-indice').innerHTML;
+            
+            // 2. Iniciamos el compilado con el índice y un salto de página
+            let contenidoCompleto = `<div style="page-break-after: always;">${htmlIndice}</div>`;
+            let capsContados = 0;
+
+            // 3. Unimos los capítulos redactados
+            libroData.forEach(cap => {
+                if(cap.contenidoGenerado) {
+                    contenidoCompleto += `<div style="page-break-after: always;">${cap.contenidoGenerado}</div>`;
+                    capsContados++;
+                }
+            });
+
+            if(capsContados === 0) return Swal.fire("Aviso", "No has redactado ningún capítulo todavía.", "info");
+
+            Swal.fire({
+                title: '¿Exportar a Google Drive?',
+                text: `Se creará un documento con el índice y ${capsContados} capítulos.`,
+                icon: 'question',
+                showCancelButton: true,
+                confirmButtonText: 'Sí, exportar ahora',
+                confirmButtonColor: '#1a237e'
+            }).then((result) => {
+                if (result.isConfirmed) {
+                    setLoading(true, "Compilando y subiendo a Drive...");
+                    google.script.run
+                        .withSuccessHandler(res => {
+                            setLoading(false, "¡Libro guardado!");
+                            
+                            // MEJORA DEFINITIVA: El enlace está en un botón real dentro del HTML de la alerta.
+                            // Esto evita el bloqueo de pop-ups y el error about:blank.
+                            Swal.fire({
+                                title: '¡Documento Creado!',
+                                html: `
+                                    <p>El libro se ha guardado en tu carpeta de Drive.</p>
+                                    <br>
+                                    <a href="${res.url}" target="_blank" rel="noopener noreferrer" 
+                                       style="display: inline-block; padding: 12px 24px; background-color: #1a237e; color: white; text-decoration: none; border-radius: 5px; font-weight: bold; font-family: sans-serif;">
+                                       VER DOCUMENTO EN GOOGLE DOCS
+                                    </a>
+                                `,
+                                icon: 'success',
+                                showConfirmButton: false, // Ocultamos el botón de OK de SweetAlert para que usen el nuestro
+                                showCloseButton: true
+                            });
+                        })
+                        .withFailureHandler(err => { 
+                            setLoading(false, "Error"); 
+                            Swal.fire("Error al exportar", err, "error"); 
+                        })
+                        .exportarLibroADoc(tituloLibroGlobal, contenidoCompleto);
+                }
+            });
+        }
+
+        function showTab(type) {
+            document.getElementById('tab-indice').classList.toggle('hidden', type !== 'indice');
+            document.getElementById('tab-escritura').classList.toggle('hidden', type !== 'escritura');
+            document.getElementById('tab-btn-indice').classList.toggle('active', type === 'indice');
+            document.getElementById('tab-btn-escritura').classList.toggle('active', type === 'escritura');
+        }
+
+        function setLoading(isLoading, msg) {
+            document.getElementById('btn-indice').disabled = isLoading;
+            document.getElementById('btn-escribir').disabled = isLoading;
+            document.getElementById('btn-exportar').disabled = isLoading;
+            document.getElementById('status-bar').innerText = isLoading ? "➜ " + msg : "✓ " + msg;
+        }
+    </script>
+</body>
+</html>
